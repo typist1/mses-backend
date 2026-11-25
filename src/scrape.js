@@ -18,11 +18,11 @@ export const scrapeJobPage = async (url) => {
     const page = await context.newPage();
 
     await page.goto(url, {
-      waitUntil: "domcontentloaded", // more reliable than networkidle
-      timeout: 30000,
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
     });
 
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(1000);
 
     const jobText = await page.evaluate(() => {
       const selectors = [

@@ -109,7 +109,8 @@ router.post('/', authMiddleware, async (req, res) => {
         sanitizeJD(truncated.jdText),
       ]);
       if (!preflight.is_resume) {
-        return res.status(400).json({ error: preflight.rejection_reason || 'The uploaded document does not appear to be a resume.' });
+        console.log('Preflight rejection:', preflight.rejection_reason);
+        return res.status(400).json({ error: 'The uploaded document does not appear to be a resume or CV. Please upload your actual resume.' });
       }
     }
   } catch (e) {
@@ -118,7 +119,8 @@ router.post('/', authMiddleware, async (req, res) => {
     return res.status(500).json({ error: 'Failed to validate inputs' });
   }
   if (!jdResult.is_valid_job_description) {
-    return res.status(400).json({ error: jdResult.rejection_reason || 'The provided text does not appear to be a valid job description.' });
+    console.log('JD rejection:', jdResult.rejection_reason);
+    return res.status(400).json({ error: 'The provided text does not appear to be a valid job posting. Please paste an actual job description.' });
   }
 
   const cleanedJd = jdResult.cleaned_jd || truncated.jdText;

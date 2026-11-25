@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -E \"\\\\.\\(md|sql|txt\\)$\")",
+      "Bash(node *)",
+      "Bash(python3 *)",
+      "Bash(npm install *)",
+      "Bash(npm list *)",
+      "Bash(git -C /Users/raysun/Desktop/MSESResumeAnalyze/mses-backend status)",
+      "Bash(grep -v \":0$\")",
+      "Bash(git -C /Users/raysun/Desktop/MSESResumeAnalyze/mses-backend ls-files)",
+      "Bash(echo \"exit:$?\")",
+      "Read(//Users/raysun/Desktop/MSESResumeAnalyze/mses-frontend/**)",
+      "Bash(npm run *)"
+    ]
+  }
+}
