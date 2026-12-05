@@ -130,6 +130,12 @@ router.post('/', authMiddleware, async (req, res) => {
   let parsedResume;
   if (cachedParsedResume) {
     parsedResume = cachedParsedResume;
+    (parsedResume.projects ?? []).forEach(proj => {
+      if ((!proj.bullets || proj.bullets.length === 0) && proj.description) {
+        proj.bullets = [proj.description];
+        proj.description = null;
+      }
+    });
   } else if (resumeId) {
     try {
       parsedResume = await parseResume(truncated.resumeText);
@@ -260,6 +266,14 @@ router.get('/:id', authMiddleware, async (req, res) => {
       .eq('user_id', userId)
       .single();
     parsed_resume = resumeRow?.parsed_resume ?? null;
+    if (parsed_resume) {
+      (parsed_resume.projects ?? []).forEach(proj => {
+        if ((!proj.bullets || proj.bullets.length === 0) && proj.description) {
+          proj.bullets = [proj.description];
+          proj.description = null;
+        }
+      });
+    }
   }
 
   const score_breakdown = buildScoreBreakdown(data.gap_analysis?.skills || []);
