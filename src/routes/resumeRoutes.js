@@ -5,7 +5,8 @@ import { extractText as extractPDFText } from 'unpdf';
 import { supabase } from '../../supabase.js';
 import authMiddleware from '../middleware/authMiddleware.js';
 import { getSupabaseUserId } from '../services/userUtils.js';
-import { parseResume, truncateInputs } from '../services/llmService.js';
+import { parseResume, RESUME_CHAR_LIMIT } from '../services/llmService.js';
+import { ParseResumeSchema } from '../schemas/llmSchemas.js';
 
 const router = express.Router();
 
@@ -303,7 +304,13 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     }
 
     const updates = {};
-    if (req.body.parsed_resume !== undefined) updates.parsed_resume = req.body.parsed_resume;
+    if (req.body.parsed_resume !== undefined) {
+      const validation = ParseResumeSchema.safeParse(req.body.parsed_resume);
+      if (!validation.success) {
+        return res.status(400).json({ error: 'Invalid parsed_resume shape', detail: validation.error.issues });
+      }
+      updates.parsed_resume = validation.data;
+    }
     if (req.body.file_name !== undefined) updates.file_name = req.body.file_name;
 
     if (Object.keys(updates).length === 0) {
@@ -389,7 +396,17 @@ router.put('/:id/file', authMiddleware, upload.single('file'), async (req, res) 
 
     const updates = { file_name: file.originalname, file_path: filePath, file_size: file.size };
     if (req.body.parsed_resume) {
-      try { updates.parsed_resume = JSON.parse(req.body.parsed_resume); } catch (e) { console.error('Failed to parse parsed_resume field:', e.message); }
+      let parsed;
+      try { parsed = JSON.parse(req.body.parsed_resume); } catch (e) {
+        await supabase.storage.from('Resumes').remove([filePath]);
+        return res.status(400).json({ error: 'Invalid parsed_resume JSON' });
+      }
+      const validation = ParseResumeSchema.safeParse(parsed);
+      if (!validation.success) {
+        await supabase.storage.from('Resumes').remove([filePath]);
+        return res.status(400).json({ error: 'Invalid parsed_resume shape', detail: validation.error.issues });
+      }
+      updates.parsed_resume = validation.data;
     }
 
     const { data: updated, error: dbError } = await supabase
@@ -458,8 +475,10 @@ router.post('/:id/parse', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Could not extract enough text from this resume' });
     }
 
-    const { resumeText } = truncateInputs(text, '');
-    const parsedResume = await parseResume(resumeText);
+    if (text.length > RESUME_CHAR_LIMIT) {
+      return res.status(400).json({ error: `Resume text is too long (${text.length.toLocaleString()} characters). Please ensure your resume is under ${RESUME_CHAR_LIMIT.toLocaleString()} characters.` });
+    }
+    const parsedResume = await parseResume(text);
 
     await supabase.from('resumes').update({ parsed_resume: parsedResume }).eq('id', resumeId);
 

@@ -3,13 +3,13 @@ import { supabase } from '../../supabase.js';
 import authMiddleware from '../middleware/authMiddleware.js';
 import { getSupabaseUserId } from '../services/userUtils.js';
 import {
-  truncateInputs,
   preflightResume,
   sanitizeJD,
   parseResume,
   gapAnalysis,
   generateSuggestions,
   PROMPT_VERSION,
+  RESUME_CHAR_LIMIT,
 } from '../services/llmService.js';
 import {
   buildScoreBreakdown,
@@ -71,12 +71,12 @@ router.post('/', authMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'English-only resumes are supported at this time.' });
   }
 
-  // Truncate resume if needed
-  const truncated = truncateInputs(resumeText, jdText);
-  const flags = {
-    truncated_resume: truncated.truncated_resume,
-    sparse_jd: false,
-  };
+  // Resume length guard
+  if (resumeText.length > RESUME_CHAR_LIMIT) {
+    return res.status(400).json({ error: `Resume text is too long (${resumeText.length.toLocaleString()} characters). Please ensure your resume is under ${RESUME_CHAR_LIMIT.toLocaleString()} characters.` });
+  }
+
+  const flags = { sparse_jd: false };
 
   // Check for cached parse early (only when resumeId provided — uploaded file)
   let cachedParsedResume = null;
@@ -101,12 +101,12 @@ router.post('/', authMiddleware, async (req, res) => {
   let jdResult;
   try {
     if (cachedParsedResume) {
-      jdResult = await sanitizeJD(truncated.jdText);
+      jdResult = await sanitizeJD(jdText);
     } else {
       let preflight;
       [preflight, jdResult] = await Promise.all([
-        preflightResume(truncated.resumeText),
-        sanitizeJD(truncated.jdText),
+        preflightResume(resumeText),
+        sanitizeJD(jdText),
       ]);
       if (!preflight.is_resume) {
         console.log('Preflight rejection:', preflight.rejection_reason);
@@ -115,7 +115,7 @@ router.post('/', authMiddleware, async (req, res) => {
     }
   } catch (e) {
     console.error('Validation error:', e.message, e.code);
-    if (e.code === 'JSON_PARSE_FAILED') return res.status(500).json({ error: 'Validation failed. Please try again.' });
+    if (e.code === 'JSON_PARSE_FAILED' || e.code === 'SCHEMA_VALIDATION_FAILED') return res.status(500).json({ error: 'Validation failed. Please try again.' });
     return res.status(500).json({ error: 'Failed to validate inputs' });
   }
   if (!jdResult.is_valid_job_description) {
@@ -123,7 +123,7 @@ router.post('/', authMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'The provided text does not appear to be a valid job posting. Please paste an actual job description.' });
   }
 
-  const cleanedJd = jdResult.cleaned_jd || truncated.jdText;
+  const cleanedJd = jdResult.cleaned_jd || jdText;
   if (cleanedJd.length < 300) flags.sparse_jd = true;
 
   // Phase 1: parse resume (use cached parse if available)
@@ -138,17 +138,17 @@ router.post('/', authMiddleware, async (req, res) => {
     });
   } else if (resumeId) {
     try {
-      parsedResume = await parseResume(truncated.resumeText);
+      parsedResume = await parseResume(resumeText);
     } catch (e) {
-      if (e.code === 'JSON_PARSE_FAILED') return res.status(500).json({ error: 'Resume parsing failed. Please try again.' });
+      if (e.code === 'JSON_PARSE_FAILED' || e.code === 'SCHEMA_VALIDATION_FAILED') return res.status(500).json({ error: 'Resume parsing failed. Please try again.' });
       return res.status(500).json({ error: 'Failed to parse resume' });
     }
     await supabase.from('resumes').update({ parsed_resume: parsedResume }).eq('id', resumeId);
   } else {
     try {
-      parsedResume = await parseResume(truncated.resumeText);
+      parsedResume = await parseResume(resumeText);
     } catch (e) {
-      if (e.code === 'JSON_PARSE_FAILED') return res.status(500).json({ error: 'Resume parsing failed. Please try again.' });
+      if (e.code === 'JSON_PARSE_FAILED' || e.code === 'SCHEMA_VALIDATION_FAILED') return res.status(500).json({ error: 'Resume parsing failed. Please try again.' });
       return res.status(500).json({ error: 'Failed to parse resume' });
     }
   }
@@ -158,7 +158,7 @@ router.post('/', authMiddleware, async (req, res) => {
   try {
     gapResult = await gapAnalysis(parsedResume, cleanedJd);
   } catch (e) {
-    if (e.code === 'JSON_PARSE_FAILED') return res.status(500).json({ error: 'Gap analysis failed. Please try again.' });
+    if (e.code === 'JSON_PARSE_FAILED' || e.code === 'SCHEMA_VALIDATION_FAILED') return res.status(500).json({ error: 'Gap analysis failed. Please try again.' });
     return res.status(500).json({ error: 'Failed to run gap analysis' });
   }
   if ((gapResult.skills || []).length < 5) flags.sparse_jd = true;
@@ -168,7 +168,7 @@ router.post('/', authMiddleware, async (req, res) => {
   try {
     suggestionsResult = await generateSuggestions(parsedResume, gapResult, jdResult.job_title, cleanedJd);
   } catch (e) {
-    if (e.code === 'JSON_PARSE_FAILED') return res.status(500).json({ error: 'Resume optimization failed. Please try again.' });
+    if (e.code === 'JSON_PARSE_FAILED' || e.code === 'SCHEMA_VALIDATION_FAILED') return res.status(500).json({ error: 'Resume optimization failed. Please try again.' });
     return res.status(500).json({ error: 'Failed to generate suggestions' });
   }
 

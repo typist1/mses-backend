@@ -1,5 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { COURSES_MINIFIED } from '../assets/MSESCourses.js';
+import {
+  PreflightSchema,
+  SanitizeJDSchema,
+  ParseResumeSchema,
+  GapAnalysisSchema,
+  SuggestionsSchema,
+  validateLLMOutput,
+} from '../schemas/llmSchemas.js';
 
 let _client;
 function getClient() {
@@ -8,7 +16,7 @@ function getClient() {
 }
 
 export const PROMPT_VERSION = 'v1.1';
-const RESUME_TRUNCATE_LIMIT = 10000;
+export const RESUME_CHAR_LIMIT = 10000;
 
 async function callLLM(messages, maxTokens) {
   const client = getClient();
@@ -57,24 +65,9 @@ async function callLLM(messages, maxTokens) {
   }
 }
 
-function smartTruncateResume(text, limit) {
-  if (text.length <= limit) return text;
-  const head = text.slice(0, Math.floor(limit * 0.7));
-  const tail = text.slice(-Math.floor(limit * 0.3));
-  return head + '\n...\n' + tail;
-}
-
-export function truncateInputs(resumeText, jdText) {
-  const flags = { truncated_resume: false };
-  if (resumeText.length > RESUME_TRUNCATE_LIMIT) {
-    resumeText = smartTruncateResume(resumeText, RESUME_TRUNCATE_LIMIT);
-    flags.truncated_resume = true;
-  }
-  return { resumeText, jdText, ...flags };
-}
 
 export async function preflightResume(resumeText) {
-  return callLLM(
+  const raw = await callLLM(
     [
       {
         role: 'system',
@@ -103,10 +96,11 @@ ${resumeText}
     ],
     1000
   );
+  return validateLLMOutput(PreflightSchema, raw, 'preflightResume');
 }
 
 export async function sanitizeJD(rawText) {
-  return callLLM(
+  const raw = await callLLM(
     [
       {
         role: 'system',
@@ -152,6 +146,7 @@ ${rawText}
     ],
     8192
   );
+  return validateLLMOutput(SanitizeJDSchema, raw, 'sanitizeJD');
 }
 
 function normalizeProjects(parsed) {
@@ -165,7 +160,7 @@ function normalizeProjects(parsed) {
 }
 
 export async function parseResume(resumeText) {
-  const parsed = await callLLM(
+  const raw = await callLLM(
     [
       {
         role: 'system',
@@ -264,12 +259,13 @@ ${resumeText}
     ],
     4096
   );
+  const parsed = validateLLMOutput(ParseResumeSchema, raw, 'parseResume');
   return normalizeProjects(parsed);
 }
 
 export async function gapAnalysis(parsedResume, cleanedJd) {
   const cvSlice = { experience: parsedResume.experience, projects: parsedResume.projects, skills: parsedResume.skills };
-  return callLLM(
+  const raw = await callLLM(
     [
       {
         role: 'system',
@@ -363,6 +359,7 @@ HARD RULES:
     ],
     4096
   );
+  return validateLLMOutput(GapAnalysisSchema, raw, 'gapAnalysis');
 }
 
 export async function generateSuggestions(parsedResume, gapAnalysisResult, jobTitle, cleanedJd) {
@@ -379,7 +376,7 @@ export async function generateSuggestions(parsedResume, gapAnalysisResult, jobTi
     gap_keywords: s.gap_keywords,
     recommended_actions: s.recommended_actions,
   }));
-  return callLLM(
+  const raw = await callLLM(
     [
       {
         role: 'system',
@@ -470,4 +467,5 @@ OUTPUT SCHEMA (return this exactly):
     ],
     1500
   );
+  return validateLLMOutput(SuggestionsSchema, raw, 'generateSuggestions');
 }
