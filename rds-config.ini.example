@@ -1,7 +1,0 @@
-[rds]
-endpoint = your-rds-endpoint.region.rds.amazonaws.com
-port_number = 3306
-region_name = us-east-2
-user_name = your_username
-user_pwd = your_password
-db_name = your_database_name

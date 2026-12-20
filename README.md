@@ -1,127 +1,131 @@
-# Backend Template
+# MSES Resume Analyzer — Backend
 
-_2026 Discover Program Project Templates_
-
-This template was created by the DISC tech leads of 2025-2026:
-
-- [Brock Brown](https://www.linkedin.com/in/bbrockbrown/)
-- [Vihaan Shah](https://www.linkedin.com/in/shah-vihaan/)
-- [Christian Lee](https://www.linkedin.com/in/christian-lee-b429032a9/)
-
-Check out DISC:
-
-- [Website](https://www.discnu.org/)
-- [Github](https://github.com/DISC-NU)
-- [DISCord](https://discord.gg/mqRQ7s9CyS)
-- [Email](disc@u.northwestern.edu)
+Express 5 API for the MSES Resume Analyzer. Handles file uploads, resume parsing, LLM-powered gap analysis, and suggestion generation.
 
 ## Stack
 
-Firebase Authentication + Supabase (PostgreSQL) backend template. Can be migrated to AWS RDS (MySQL) — see [SETUP_GUIDE.md](SETUP_GUIDE.md).
+- **Runtime:** Node.js (ES Modules)
+- **Framework:** Express 5
+- **Auth:** Firebase Admin SDK — verifies JWTs, maps Firebase UIDs to Supabase users
+- **Database + Storage:** Supabase (Postgres + `Resumes` storage bucket)
+- **LLM:** claude-haiku-4-5-20251001 via Anthropic SDK
+- **Schema validation:** Zod
 
-- **Runtime**: Node.js with ES Modules
-- **Framework**: Express.js
-- **Authentication**: Firebase Auth (Email/Password + Google OAuth)
-- **Database**: Supabase (PostgreSQL) — switchable to AWS RDS (MySQL)
-- **Database Client**: pg / mysql2 (connection pool, raw SQL with parameterized queries)
-- **Language**: JavaScript (ES Modules)
+## Architecture
 
-## Quick Start
-
-```bash
-# Install dependencies
-npm install
-
-# Set up environment
-cp .env.example .env
-# Edit .env with your Firebase credentials and Supabase DATABASE_URL
-
-# Create tables — paste sql/create_tables.sql into the Supabase SQL Editor
-
-# Start development server
-npm run dev
+```
+src/
+├── assets/
+│   └── MSESCourses.js          # Minified MSES course list injected into LLM prompts
+├── config/
+│   ├── firebase.js             # Firebase Admin SDK init
+│   └── database.js             # Postgres connection pool
+├── controllers/
+│   ├── authController.js       # signup, login, logout, getMe, handleToken (Google OAuth sync)
+│   └── pdfController.js        # PDF/DOCX text extraction + DOCX→PDF conversion
+├── middleware/
+│   └── authMiddleware.js       # Verifies Firebase JWT → sets req.user.uid
+├── providers/
+│   └── supabaseProvider.js     # Raw Supabase queries for users table
+├── repositories/
+│   └── userRepository.js       # Wraps supabaseProvider (used by authController)
+├── routes/
+│   ├── authRoutes.js           # /auth/*
+│   ├── analysisRoutes.js       # POST /analyze — full LLM pipeline
+│   ├── resumeRoutes.js         # /resumes/* — CRUD, upload, parse, version management
+│   └── pdfRoutes.js            # /file/* — text extraction, PDF conversion
+├── schemas/
+│   └── llmSchemas.js           # Zod schemas for all LLM outputs + validateLLMOutput()
+├── services/
+│   ├── llmService.js           # All LLM calls: preflightResume, sanitizeJD, parseResume, gapAnalysis, generateSuggestions
+│   ├── analysisUtils.js        # buildScoreBreakdown, computeOverallFitScore, checkRateLimit
+│   └── userUtils.js            # getSupabaseUserId(firebase_uid)
+└── server.js                   # Express app, CORS, route mounting, /health
 ```
 
-See [SETUP_GUIDE.md](SETUP_GUIDE.md) for full setup instructions.
+## LLM Pipeline (POST /analyze)
+
+1. **Input guards** — min/max length, non-English rejection, JD length limit
+2. **`preflightResume`** — LLM validates it's a real resume, rejects prompt injection
+3. **`sanitizeJD`** — LLM strips page noise, validates it's a real job posting
+4. **`parseResume`** — LLM extracts structured JSON (cached in `resumes.parsed_resume`)
+5. **`gapAnalysis`** — scores skills 1–4 vs JD, recommends MSES courses
+6. **`generateSuggestions`** — rewrites bullets/summary, suggests skill additions
+7. **Zod validation** — every LLM output is validated against a strict schema before use
+
+## Auth Flow
+
+```
+Client sends Firebase JWT (Bearer token)
+  → authMiddleware verifies with Firebase Admin SDK
+  → req.user.uid set
+  → getSupabaseUserId(uid) maps to Supabase users.id
+  → all DB queries use Supabase user ID
+```
+
+## Key DB Tables
+
+| Table | Purpose |
+|-------|---------|
+| `users` | Maps `firebase_uid` → Supabase `id` |
+| `resumes` | File metadata, `file_path` (storage), cached `parsed_resume` |
+| `analyses` | Full analysis results: `gap_analysis`, `change_log`, `overall_fit_score`, `flags` |
+
+## Running Locally
+
+```bash
+npm install
+cp .env.example .env
+# Fill in env vars (see below)
+npm start       # nodemon, port 5050
+```
+
+## Environment Variables
+
+```
+CLAUDE_API_KEY                  # Anthropic API key
+SUPABASE_URL
+SUPABASE_SERVICE_ROLE_KEY
+DATABASE_URL                    # Supabase Postgres connection string
+FIREBASE_SERVICE_ACCOUNT_JSON   # Firebase Admin SDK service account (JSON string)
+PORT=5050
+NODE_ENV=development
+FRONTEND_URL                    # Production frontend URL (CORS)
+FRONTEND_URL_DEV                # Dev frontend URL (CORS)
+```
 
 ## API Endpoints
 
-- `POST /auth/signup` - Create new user
-- `POST /auth/login` - Login with Firebase ID token
-- `GET /auth/me` - Get current user
-- `GET /auth/profile` - Get current user (alias for `/me`)
-- `GET /auth/users` - Get all users (protected)
-- `POST /auth/logout` - Logout
-- `POST /auth/token` - Sync Firebase OAuth user to database
+### Auth (`/auth`)
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/auth/signup` | Create user (email/password) |
+| POST | `/auth/login` | Login, sets session cookie |
+| POST | `/auth/logout` | Clears session cookie |
+| GET | `/auth/profile` | Get current user profile |
+| POST | `/auth/token` | Sync Google OAuth user to DB |
 
-## Scripts
+### Resumes (`/resumes`)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/resumes` | List user's resumes |
+| POST | `/resumes` | Upload new resume (PDF/DOCX) |
+| DELETE | `/resumes/:id` | Delete resume |
+| GET | `/resumes/:id/download` | Download resume file |
+| PUT | `/resumes/:id/active` | Set resume as active |
+| PATCH | `/resumes/:id` | Update metadata / parsed cache |
+| PUT | `/resumes/:id/file` | Replace stored file |
+| POST | `/resumes/:id/parse` | Parse resume → structured JSON |
 
-```bash
-npm run dev     # Start development server
-npm run lint    # Run ESLint
-npm run format  # Format all files with Prettier
-```
+### Analysis (`/analyze`)
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/analyze` | Run full gap analysis pipeline |
+| GET | `/analyze` | List user's analyses |
+| GET | `/analyze/:id` | Get single analysis |
 
-## Editor Setup (VSCode)
-
-When you open this project in VSCode, it will automatically prompt you to
-install the recommended extensions from `.vscode/extensions.json`. Click
-**Install** on the notification, or install them manually:
-
-1. [Prettier ESLint](https://marketplace.visualstudio.com/items?itemName=rvest.vs-code-prettier-eslint)
-   (`rvest.vs-code-prettier-eslint`) — formats your code using both Prettier
-   and ESLint rules on every save
-2. [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint)
-   (`dbaeumer.vscode-eslint`) — shows lint errors and warnings inline as you
-   type
-
-Once both are installed, **restart VSCode completely (quit and reopen)**. Every
-file save will automatically format and lint your code. Format-on-save is
-configured in `.vscode/settings.json` — do not edit this file.
-
-To manually format all files at once:
-
-```bash
-npm run format
-```
-
-## Configuration
-
-Required `.env` variables (see [.env.example](.env.example)):
-
-- `FIREBASE_SERVICE_ACCOUNT_KEY` - Firebase service account JSON
-- `DATABASE_URL` - Supabase PostgreSQL connection string
-- `PORT` - Server port (default: 5050)
-- `FRONTEND_URL` - Production frontend URL for CORS
-- `FRONTEND_URL_DEV` - Development frontend URL for CORS
-- `NODE_ENV` - Environment (development/production)
-
-`rds-config.ini` is only needed when migrating to AWS RDS. See [SETUP_GUIDE.md](SETUP_GUIDE.md).
-
-## Project Structure
-
-```
-js-backend/
-├── sql/
-│   ├── create_tables.sql          # Supabase / PostgreSQL schema (default)
-│   └── create_tables_mysql.sql    # AWS RDS / MySQL schema (for migration)
-├── src/
-│   ├── config/
-│   │   ├── firebase.js            # Firebase Admin SDK
-│   │   └── database.js            # DB connection pool (Supabase default)
-│   ├── controllers/
-│   │   └── authController.js      # Auth endpoint logic
-│   ├── middleware/
-│   │   └── authMiddleware.js      # Firebase token verification
-│   ├── providers/
-│   │   ├── postgresProvider.js    # Supabase / PostgreSQL queries (default)
-│   │   └── mysqlProvider.js       # AWS RDS / MySQL queries (for migration)
-│   ├── repositories/
-│   │   └── userRepository.js      # Adapter — swap providers here
-│   ├── routes/
-│   │   └── authRoutes.js          # API routes
-│   └── server.js                  # Express app
-├── .env.example                   # Environment template
-├── rds-config.ini.example         # AWS RDS config template (for migration)
-└── package.json
-```
+### File (`/file`)
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/file/extractText` | Extract text from PDF/DOCX |
+| POST | `/file/convert-to-pdf` | Convert DOCX → PDF |
