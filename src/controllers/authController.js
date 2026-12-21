@@ -28,47 +28,15 @@ const authController = {
     }
   },
 
-  async login(req, res) {
-    try {
-      const { idToken } = req.body;
-
-      if (!idToken) {
-        return res.status(400).json({
-          error: 'Firebase ID token is required',
-        });
-      }
-
-      const decodedToken = await admin.auth().verifyIdToken(idToken);
-
-      res.cookie('session', idToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        maxAge: 3600 * 1000,
-        path: '/',
-      });
-
-      res.status(200).json({
-        message: 'Login successful',
-        uid: decodedToken.uid,
-      });
-    } catch (error) {
-      console.error('Login error:', error);
-      res.status(401).json({ error: 'Authentication failed' });
-    }
-  },
-
   async getMe(req, res) {
     try {
-      const token =
-        req.cookies.session || req.headers.authorization?.split(' ')[1];
+      const token = req.headers.authorization?.split(' ')[1];
 
       if (!token) {
         return res.status(401).json({ error: 'Not authenticated' });
       }
 
       const decodedToken = await admin.auth().verifyIdToken(token);
-
       const user = await userRepository.findByUid(decodedToken.uid);
 
       return res.json(user || {
@@ -82,22 +50,7 @@ const authController = {
     }
   },
 
-  async logout(_req, res) {
-    try {
-      res.clearCookie('session', {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        path: '/',
-      });
-      res.json({ message: 'Logged out successfully' });
-    } catch (error) {
-      console.error('Logout error:', error);
-      res.status(500).json({ error: 'Logout failed' });
-    }
-  },
-
-  // Called after Google OAuth (popup or redirect) to sync the Firebase user into the database.
+  // Syncs Firebase user into the Supabase DB on every sign-in (email/password + Google OAuth).
   async handleToken(req, res) {
     try {
       const { idToken } = req.body;
@@ -109,12 +62,10 @@ const authController = {
       const decodedToken = await admin.auth().verifyIdToken(idToken);
 
       const fullName = decodedToken.name || '';
-
       const baseUsername =
         fullName.replace(/\s+/g, '_').toLowerCase() ||
         decodedToken.email?.split('@')[0] ||
         'user';
-
       const username = `${baseUsername}_${decodedToken.uid.substring(0, 6)}`;
 
       const user = await userRepository.upsertUser({
@@ -123,21 +74,11 @@ const authController = {
         email: decodedToken.email,
       });
 
-      res.cookie('session', idToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        maxAge: 3600 * 1000,
-        path: '/',
-      });
-
       res.json({ success: true, user });
     } catch (error) {
       console.error('Token handling error:', error);
       if (error.code === '23505' || error.code === 'ER_DUP_ENTRY') {
-        return res
-          .status(400)
-          .json({ error: 'Username already exists, please choose another' });
+        return res.status(400).json({ error: 'Username already exists, please choose another' });
       }
       res.status(500).json({ error: 'Internal server error' });
     }
